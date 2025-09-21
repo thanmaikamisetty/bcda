@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maze Solver</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #111827; /* bg-gray-900 */
+        }
+        /* Custom styles for better canvas rendering on high-DPI screens */
+        canvas {
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-crisp-edges;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            border-radius: 0.5rem;
+        }
+        /* Style for the slider thumb */
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            background: #3b82f6; /* bg-blue-500 */
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid #ffffff;
+        }
+
+        input[type="range"]::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            background: #3b82f6; /* bg-blue-500 */
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid #ffffff;
+        }
+    </style>
+</head>
+<body class="text-white flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-4xl text-center">
+        <h1 class="text-4xl md:text-5xl font-bold mb-2 bg-gradient-to-r from-blue-400 to-purple-500 text-transparent bg-clip-text">
+            Maze Solver
+        </h1>
+        <p class="text-gray-400 mb-6">Click and drag from the green square to find the path to the red square!</p>
+
+        <!-- Controls -->
+        <div class="bg-gray-800 rounded-lg shadow-lg p-4 mb-6 flex flex-col sm:flex-row items-center justify-center gap-4">
+            <div class="flex items-center gap-4 w-full sm:w-auto">
+                 <button id="generateBtn" class="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-md transition-transform transform hover:scale-105 shadow-md">
+                    Generate New Maze
+                </button>
+                <button id="hintBtn" class="w-full sm:w-auto bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-2 px-4 rounded-md transition-transform transform hover:scale-105 shadow-md">
+                    Get Hint
+                </button>
+                <button id="solveBtn" class="w-full sm:w-auto bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-md transition-transform transform hover:scale-105 shadow-md">
+                    Show Solution
+                </button>
+            </div>
+            <div class="flex items-center gap-3 w-full sm:w-auto mt-4 sm:mt-0">
+                <label for="sizeSlider" class="font-medium text-gray-300">Size:</label>
+                <input id="sizeSlider" type="range" min="10" max="50" value="25" class="w-full sm:w-32 cursor-pointer">
+                <span id="sizeValue" class="font-mono bg-gray-700 text-white text-sm font-medium px-2.5 py-1 rounded-md w-12 text-center">25x25</span>
+            </div>
+        </div>
+
+        <!-- Maze Canvas and Status Message -->
+        <div class="relative">
+            <canvas id="mazeCanvas" class="bg-gray-800 shadow-xl border-2 border-gray-700 cursor-pointer"></canvas>
+            <div id="status" class="absolute inset-0 flex items-center justify-center bg-black bg-opacity-50 rounded-lg text-2xl font-bold transition-opacity opacity-0 pointer-events-none">
+                Solving...
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('mazeCanvas');
+        const ctx = canvas.getContext('2d');
+        const generateBtn = document.getElementById('generateBtn');
+        const solveBtn = document.getElementById('solveBtn');
+        const hintBtn = document.getElementById('hintBtn');
+        const sizeSlider = document.getElementById('sizeSlider');
+        const sizeValue = document.getElementById('sizeValue');
+        const status = document.getElementById('status');
+
+        let maze, cols, rows, cellSize;
+        let isGenerating = false;
+        let isSolving = false;
+        let isDrawing = false;
+        let userPath = [];
+
+        // Cell class representing each point in the maze grid
+        class Cell {
+            constructor(i, j) {
+                this.i = i;
+                this.j = j;
+                this.walls = [true, true, true, true]; // top, right, bottom, left
+                this.visited = false;
+                this.parent = null;
+            }
+
+            // Method to draw the cell and its walls
+            draw() {
+                const x = this.i * cellSize;
+                const y = this.j * cellSize;
+
+                ctx.strokeStyle = '#4b5563'; // gray-600
+                ctx.lineWidth = 2;
+
+                if (this.walls[0]) ctx.stroke(new Path2D(`M${x},${y} L${x + cellSize},${y}`)); // top
+                if (this.walls[1]) ctx.stroke(new Path2D(`M${x + cellSize},${y} L${x + cellSize},${y + cellSize}`)); // right
+                if (this.walls[2]) ctx.stroke(new Path2D(`M${x + cellSize},${y + cellSize} L${x},${y + cellSize}`)); // bottom
+                if (this.walls[3]) ctx.stroke(new Path2D(`M${x},${y + cellSize} L${x},${y}`)); // left
+            }
+            
+            // Highlight the cell with a specific color
+            highlight(color) {
+                const x = this.i * cellSize + 1;
+                const y = this.j * cellSize + 1;
+                ctx.fillStyle = color;
+                ctx.fillRect(x, y, cellSize - 2, cellSize - 2);
+            }
+
+            // Check for unvisited neighbors during generation
+            checkNeighbors() {
+                const neighbors = [];
+                const top = maze[this.i]?.[this.j - 1];
+                const right = maze[this.i + 1]?.[this.j];
+                const bottom = maze[this.i]?.[this.j + 1];
+                const left = maze[this.i - 1]?.[this.j];
+
+                if (top && !top.visited) neighbors.push(top);
+                if (right && !right.visited) neighbors.push(right);
+                if (bottom && !bottom.visited) neighbors.push(bottom);
+                if (left && !left.visited) neighbors.push(left);
+
+                if (neighbors.length > 0) {
+                    return neighbors[Math.floor(Math.random() * neighbors.length)];
+                } else {
+                    return undefined;
+                }
+            }
+        }
+
+        // Initialize and setup the maze grid
+        function setup() {
+            let size = parseInt(sizeSlider.value);
+            cols = size;
+            rows = size;
+            
+            // Adjust canvas size for responsiveness
+            const containerWidth = canvas.parentElement.clientWidth;
+            const maxCellSize = Math.floor(containerWidth / cols);
+            cellSize = Math.max(8, maxCellSize); // Minimum cell size
+            
+            const canvasSize = cols * cellSize;
+            canvas.width = canvasSize;
+            canvas.height = canvasSize;
+
+            maze = new Array(cols);
+            for (let i = 0; i < cols; i++) {
+                maze[i] = new Array(rows);
+                for (let j = 0; j < rows; j++) {
+                    maze[i][j] = new Cell(i, j);
+                }
+            }
+            
+            userPath = [];
+            isGenerating = true;
+            generateMaze();
+        }
+
+        // Maze generation using Recursive Backtracking algorithm
+// ... existing code ... -->
+                    isGenerating = false;
+                    resetVisited();
+                    drawAll();
+                    setButtonState(true);
+                }
+            }
+            step();
+        }
+
+        // Helper to remove walls between two cells
+// ... existing code ... -->
+            }
+        }
+
+        // Draw the entire maze grid, path, and start/end points
+        function drawAll() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // Draw maze walls
+            for (let i = 0; i < cols; i++) {
+                for (let j = 0; j < rows; j++) {
+                    maze[i][j].draw();
+                }
+            }
+            // Draw user path
+            for (const cell of userPath) {
+                cell.highlight('rgba(250, 204, 21, 0.6)'); // yellow-400
+            }
+            // Draw start and end points
+            maze[0][0].highlight('rgba(52, 211, 153, 0.8)'); // emerald-400
+            maze[cols - 1][rows - 1].highlight('rgba(248, 113, 113, 0.8)'); // red-400
+        }
+
+        // Draw the entire maze grid
+        function drawMaze() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < cols; i++) {
+                for (let j = 0; j < rows; j++) {
+                    maze[i][j].draw();
+                }
+            }
+            // Draw start and end points
+            maze[0][0].highlight('rgba(52, 211, 153, 0.8)'); // emerald-400
+            maze[cols - 1][rows - 1].highlight('rgba(248, 113, 113, 0.8)'); // red-400
+        }
+
+        // Maze solving using Breadth-First Search (BFS) algorithm
+        function solveMaze() {
+// ... existing code ... -->
+            if (isGenerating || isSolving) return;
+            
+            isSolving = true;
+            setButtonState(false);
+            status.textContent = 'Solving...';
+            status.classList.remove('opacity-0');
+
+            resetVisited();
+            drawAll();
+
+            const start = maze[0][0];
+            const end = maze[cols - 1][rows - 1];
+// ... existing code ... -->
+        // Animate the final solution path
+        function animatePath(path) {
+            let i = 0;
+// ... existing code ... -->
+                    maze[cols - 1][rows - 1].highlight('rgba(248, 113, 113, 0.8)'); // red-400
+                    
+                    isSolving = false;
+                    setButtonState(true);
+                    status.textContent = 'Solved!';
+                    setTimeout(() => status.classList.add('opacity-0'), 2000);
+                }
+            }, 25);
+        }
+
+        // Get a hint for the next move
+        function showHint() {
+            if (isGenerating || isSolving || isDrawing) return;
+
+            // Find the full solution path without drawing it
+            const solutionPath = getSolutionPath();
+            if (!solutionPath) return;
+
+            const lastUserCell = userPath.length > 0 ? userPath[userPath.length - 1] : maze[0][0];
+            
+            // Find where the user is on the correct path
+            const userIndexInSolution = solutionPath.findIndex(cell => cell === lastUserCell);
+
+            if (userIndexInSolution !== -1 && userIndexInSolution < solutionPath.length - 1) {
+                // Highlight the next 2-3 steps
+                const hintSegment = solutionPath.slice(userIndexInSolution + 1, userIndexInSolution + 4);
+                hintSegment.forEach(cell => cell.highlight('rgba(59, 130, 246, 0.7)')); // blue-500
+                
+                // Remove the hint after a short delay
+                setTimeout(() => {
+                    drawAll();
+                }, 750);
+            }
+        }
+
+        // Helper function to calculate the solution path without animation
+        function getSolutionPath() {
+            resetVisited();
+            const start = maze[0][0];
+            const end = maze[cols - 1][rows - 1];
+            let queue = [start];
+            start.visited = true;
+
+            while (queue.length > 0) {
+                let current = queue.shift();
+                if (current === end) {
+                    let path = [];
+                    let temp = current;
+                    while (temp) {
+                        path.push(temp);
+                        temp = temp.parent;
+                    }
+                    return path.reverse();
+                }
+
+                const { i, j } = current;
+                const neighbors = [];
+                if (j > 0 && !maze[i][j - 1].visited && !current.walls[0]) neighbors.push(maze[i][j-1]);
+                if (i < cols - 1 && !maze[i + 1][j].visited && !current.walls[1]) neighbors.push(maze[i+1][j]);
+                if (j < rows - 1 && !maze[i][j + 1].visited && !current.walls[2]) neighbors.push(maze[i][j+1]);
+                if (i > 0 && !maze[i - 1][j].visited && !current.walls[3]) neighbors.push(maze[i-1][j]);
+
+                for(let neighbor of neighbors) {
+                    neighbor.visited = true;
+                    neighbor.parent = current;
+                    queue.push(neighbor);
+                }
+            }
+            return null; // No path found
+        }
+        
+        // Reset visited status of all cells
+        function resetVisited() {
+// ... existing code ... -->
+                for (let j = 0; j < rows; j++) {
+                    maze[i][j].visited = false;
+                    maze[i][j].parent = null;
+                }
+            }
+        }
+
+        // Enable/disable buttons based on state
+        function setButtonState(enabled) {
+            const isBusy = isGenerating || isSolving || isDrawing;
+            generateBtn.disabled = isBusy;
+            solveBtn.disabled = isBusy;
+            hintBtn.disabled = isBusy;
+            sizeSlider.disabled = isBusy;
+            
+            [generateBtn, solveBtn, hintBtn, sizeSlider].forEach(el => {
+                el.classList.toggle('opacity-50', isBusy);
+                el.classList.toggle('cursor-not-allowed', isBusy);
+            });
+        }
+
+        // --- User Interaction Handlers ---
+        
+        function getCellFromCoords(x, y) {
+            const i = Math.floor(x / cellSize);
+            const j = Math.floor(y / cellSize);
+            if (i >= 0 && i < cols && j >= 0 && j < rows) {
+                return maze[i][j];
+            }
+            return null;
+        }
+        
+        function handleInteractionStart(e) {
+            if (isSolving || isGenerating) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = (e.clientX || e.touches[0].clientX) - rect.left;
+            const y = (e.clientY || e.touches[0].clientY) - rect.top;
+
+            const startCell = getCellFromCoords(x, y);
+            if (startCell === maze[0][0]) {
+                isDrawing = true;
+                userPath = [startCell];
+                drawAll();
+                setButtonState(false);
+            }
+        }
+        
+        function handleInteractionMove(e) {
+            if (!isDrawing) return;
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const x = (e.clientX || e.touches[0].clientX) - rect.left;
+            const y = (e.clientY || e.touches[0].clientY) - rect.top;
+            
+            const currentCell = getCellFromCoords(x, y);
+            if (!currentCell || currentCell === userPath[userPath.length - 1]) return;
+            
+            const lastCell = userPath[userPath.length - 1];
+
+            // Check for backtracking
+            if (userPath.length > 1 && currentCell === userPath[userPath.length - 2]) {
+                userPath.pop();
+                drawAll();
+                return;
+            }
+
+            // Check for a valid move (no walls between lastCell and currentCell)
+            const dx = currentCell.i - lastCell.i;
+            const dy = currentCell.j - lastCell.j;
+
+            let validMove = false;
+            if (Math.abs(dx) + Math.abs(dy) === 1) { // Is it a direct neighbor?
+                 if (dx === 1 && !lastCell.walls[1]) validMove = true; // Moved right
+                 if (dx === -1 && !lastCell.walls[3]) validMove = true; // Moved left
+                 if (dy === 1 && !lastCell.walls[2]) validMove = true; // Moved down
+                 if (dy === -1 && !lastCell.walls[0]) validMove = true; // Moved up
+            }
+
+            if (validMove && !userPath.includes(currentCell)) {
+                userPath.push(currentCell);
+                drawAll();
+
+                // Check for win condition
+                if (currentCell === maze[cols - 1][rows - 1]) {
+                    status.textContent = 'You Win!';
+                    status.classList.remove('opacity-0');
+                    isDrawing = false;
+                    setButtonState(true);
+                    setTimeout(() => status.classList.add('opacity-0'), 2500);
+                }
+            }
+        }
+
+        function handleInteractionEnd() {
+            if (isDrawing) {
+                 isDrawing = false;
+                 setButtonState(true);
+            }
+        }
+
+
+        // Event listeners
+        generateBtn.addEventListener('click', () => {
+             // Re-initialize the maze grid and then generate
+            for (let i = 0; i < cols; i++) {
+                for (let j = 0; j < rows; j++) {
+                    maze[i][j] = new Cell(i, j);
+                }
+            }
+            userPath = [];
+            drawAll(); // Clear visually
+            generateMaze();
+        });
+        
+        solveBtn.addEventListener('click', solveMaze);
+        hintBtn.addEventListener('click', showHint);
+        
+        sizeSlider.addEventListener('input', (e) => {
+            sizeValue.textContent = `${e.target.value}x${e.target.value}`;
+// ... existing code ... -->
+        
+        sizeSlider.addEventListener('change', setup);
+        
+        // Mouse and Touch Listeners for drawing
+        canvas.addEventListener('mousedown', handleInteractionStart);
+        canvas.addEventListener('mousemove', handleInteractionMove);
+        window.addEventListener('mouseup', handleInteractionEnd); // Use window to catch mouseup outside canvas
+
+        canvas.addEventListener('touchstart', handleInteractionStart, { passive: false });
+        canvas.addEventListener('touchmove', handleInteractionMove, { passive: false });
+        window.addEventListener('touchend', handleInteractionEnd);
+
+        // Initial setup
+        window.addEventListener('resize', setup);
+        setup();
+    </script>
+</body>
+</html>
